@@ -1,5 +1,7 @@
 # Spacepal MCP server
 
+[![spacepal-mcp on Glama](https://glama.ai/mcp/servers/HalberdLLC/spacepal-mcp/badge)](https://glama.ai/mcp/servers/HalberdLLC/spacepal-mcp)
+
 Lets Claude, Cursor and other MCP clients work with your macOS Spaces through
 [Spacepal](https://getspacepal.com): "switch to my Mail Space", "what's on Desktop 3?",
 "name this desktop Research".
