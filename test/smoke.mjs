@@ -4,6 +4,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 const server = fileURLToPath(new URL("../index.js", import.meta.url));
 const client = new Client({ name: "smoke-test", version: "1.0.0" });
@@ -67,6 +69,7 @@ assert.ok(logoRank("public/logo.svg") > logoRank("public/logo.png"));
 assert.ok(logoRank("public/icon-512.png") > logoRank("public/icon-512-maskable.png"));
 assert.ok(logoRank("App/Assets.xcassets/AppIcon.appiconset/icon_1024.png") !== null);
 const repo = fileURLToPath(new URL("../..", import.meta.url));
-assert.match((await findLogo(repo)) ?? "", /site\/public\/logo\.svg$/);
+// Only inside the Spacepal monorepo; the public spacepal-mcp repo has no site/ folder.
+if (existsSync(join(repo, "site/public/logo.svg"))) assert.match((await findLogo(repo)) ?? "", /site\/public\/logo\.svg$/);
 
 console.log(`ok: ${tools.length} tools`);
