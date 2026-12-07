@@ -7,14 +7,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { execFile } from "node:child_process";
-import { readFile, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { copyFile, mkdir, open, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
-import { inspectProject } from "./project.js";
+import { findLogo, inspectProject } from "./project.js";
+import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, imageKind, wallpaperArgsError } from "./wallpaper.js";
 
 const run = promisify(execFile);
-const VERSION = "0.11.0";
+const VERSION = "0.13.0";
 
 // Direct build writes to Application Support; the App Store build is sandboxed.
 const SUPPORT_DIRS = [
@@ -29,6 +31,8 @@ const STATS_FILES = SUPPORT_DIRS.map((d) => join(d, "stats.json"));
 // Browser windows, tabs and Tidy Up's suggestions; direct build only.
 const TIDY_FILES = SUPPORT_DIRS.map((d) => join(d, "tidy.json"));
 const TIDY_ALL_FILES = SUPPORT_DIRS.map((d) => join(d, "tidy-all.json"));
+// Every terminal tab with its desktop and the Claude Code session on it; direct build only.
+const TERMINAL_FILES = SUPPORT_DIRS.map((d) => join(d, "terminals.json"));
 // Built into the app (Profiles.swift, SpaceTemplate.all()).
 const TEMPLATES = ["Developer", "Designer", "Freelancer", "Student", "Streamer"];
 
@@ -144,15 +148,17 @@ const INSTRUCTIONS = `Spacepal MCP server: work with macOS Spaces (desktops) thr
 
 Start with list_spaces to learn the Spaces, their numbers, names, notes and the apps on each; most tools take a Space by desktop number or by name from that list. Use current_space when you only need the active one.
 
-Tools that only read: list_spaces, current_space, list_profiles, agent_sessions, time_spent, inspect_project, tidy_report, tidy_all_report.
+Tools that only read: list_spaces, current_space, list_profiles, agent_sessions, terminal_sessions, time_spent, inspect_project, tidy_report, tidy_all_report.
 
-When the user wants a desktop for a project, call new_project_space: it works out the name, icon, colour and note from the folder by itself, so do not ask the user for them. Call inspect_project first if you want to check or improve its choices; rename_space changes them later. Tools that change the user's screen or setup: everything else. Ask the user before remove_desktop, apply_template and apply_profile, which replace or remove things; rename_space and set_space_note are easy to undo by calling them again.
+When the user wants a desktop for a project, call new_project_space: it works out the name, icon, colour and note from the folder by itself, so do not ask the user for them. Call inspect_project first if you want to check or improve its choices; rename_space changes them later. Tools that change the user's screen or setup: everything else. Ask the user before remove_desktop, apply_template and apply_profile, which replace or remove things; rename_space and set_space_note are easy to undo by calling them again. set_space_wallpaper gives a desktop its own wallpaper (a picture, or generate: true for one made from the project's logo and the desktop's colour); do not replace one the user chose (wallpaperSource "file") unless they ask.
 
 To show the user a web page (docs, a pull request, a local dev server, a sign-in page), call open_url instead of running "open <url>" in a shell. A shell open puts the page in whichever browser window was used last, often on another Space where the user cannot find it. Leave open_url's space out and the page opens on this project's Space.
 
 Browser tabs on the wrong Space: call tidy_report. It lists every Chrome window with its tabs and Space, what each Space is for (folder, repositories, dev server ports) and Spacepal's own suggestions. Spacepal's rule-based suggestions are safe to apply with tidy_up. For the tabs it leaves alone, judge from the addresses and the Space names, notes and folders, then use move_tab or move_browser_window; tell the user what you moved and why. Leave tabs alone when unsure, and never move tabs of sites people keep everywhere (chat assistants, mail, search). These tools are in the direct version of Spacepal only.
 
-To tidy every desktop at once (Spacepal Pro): call tidy_all_report for app windows and tidy_report for Chrome tabs, decide where each belongs, send things that belong to no desktop to the desktop called "Inbox", show the user the plan grouped by destination and ask before moving anything. Then move with move_app_window, move_tab and move_browser_window. Leave terminals and windows the report marks as fitting where they are.
+Terminal tabs that all read "Claude Code" or "zsh": call terminal_sessions. It lists every iTerm and Terminal tab with its desktop, folder and, for Claude Code, what the session is about (its first and latest requests). Give each tab a short name with rename_terminal, "Project · topic" (e.g. "Spacepal · terminal names"), in the user's language. Renaming is easy to undo, so you do not need to ask first when the user asked for names.
+
+To tidy every desktop at once (Spacepal Pro): first name the terminals as above, so the plan and the user can tell them apart. Then call tidy_all_report for app windows and tidy_report for Chrome tabs, decide where each belongs, send things that belong to no desktop to the general desktop (move_app_window with "Inbox" finds it: the one the user picked, one named Inbox, General or Chat, or one whose note says general browsing, else desktop 1; tidy_all_report gives its name as generalDesktop), show the user the plan grouped by destination and ask before moving anything. Then move with move_app_window, move_tab and move_browser_window. Names need not match exactly: a terminal or window clearly part of a desktop's project or client belongs there. Terminals go by their folder; for those the report leaves undecided, judge from the tab name and folder. Leave windows marked fits where they are.
 
 Every action goes through Spacepal, so it must be running (macOS 14 or later). Nothing is sent over the network. If a tool says Spacepal is not running, tell the user to open it. If it says Spacepal is not installed, give the user the download link from the message. The overview, sessions and tidying every desktop need Spacepal Pro (on for the first 14 days); names, notes, switching and window tools are free.`;
 
@@ -186,6 +192,13 @@ const spaceEntry = z
     branch: z.string().optional().describe("Git branch of the project folder"),
     changes: z.number().int().optional().describe("Files changed in the project's git working tree"),
     ports: z.array(z.number().int()).optional().describe("Local dev servers started from the project folder, e.g. 3000"),
+    hasWallpaper: z.boolean().optional().describe("True when Spacepal keeps a wallpaper for this Space (absent with Spacepal versions before wallpapers were exposed)"),
+    wallpaperSource: z
+      .enum(["file", "generated"])
+      .nullable()
+      .optional()
+      .describe('Where the wallpaper came from: "file" (a picture the user chose or one given to set_space_wallpaper) or "generated" (made by Spacepal); null when none'),
+    wallpaperLogo: z.string().optional().describe("The project logo a generated wallpaper shows"),
   })
   .passthrough();
 
@@ -213,8 +226,9 @@ server.registerTool(
       const apps = s.apps?.length ? ` — ${s.apps.join(", ")}` : "";
       const note = s.note ? ` (note: ${s.note})` : "";
       const agent = s.agent === "waiting" ? " [Claude waiting for the user]" : s.agent === "done" ? " [Claude finished]" : "";
+      const wp = s.hasWallpaper ? ` [wallpaper: ${s.wallpaperSource ?? "file"}]` : "";
       const git = s.branch ? ` {${s.branch}${s.changes ? `, ${s.changes} changed` : ""}${s.ports?.length ? `, localhost:${s.ports.join(", localhost:")}` : ""}}` : "";
-      return `${s.isActive ? "*" : " "} ${label}: ${s.name}${agent}${git}${apps}${note}`;
+      return `${s.isActive ? "*" : " "} ${label}: ${s.name}${agent}${git}${wp}${apps}${note}`;
     });
     const displays = new Set(state.spaces.map((s) => s.display)).size;
     return {
@@ -453,6 +467,29 @@ server.registerPrompt(
 2. Check what it found. If the icon does not fit what the project is about, pick a better SF Symbol. If no colour was found, choose one that suits the logo or the topic. Keep the note to one line.
 3. Call new_project_space with those values. I asked for it, so you do not need to ask me first. Do not pass url unless the dev server is already running.
 4. Tell me in a few lines what you made: name, icon, colour and where it came from, the note, the dev server command, and the open tasks if there are any.`,
+      },
+    }],
+  }),
+);
+
+server.registerPrompt(
+  "name_terminals",
+  {
+    title: "Name all terminals",
+    description: "Give every terminal tab a name from its project and what its Claude Code session is working on.",
+    argsSchema: {},
+  },
+  () => ({
+    messages: [{
+      role: "user",
+      content: {
+        type: "text",
+        text: `Name all my terminal tabs.
+
+1. Call terminal_sessions.
+2. For each tab, pick a short name: the project (from the desktop name or folder), a middle dot, then what the session is about now (from its latest requests, else its first). For example "Spacepal · terminal names". A tab without Claude gets the project and what runs there, e.g. "Glow · dev server". Use the name it had before if it still fits. Write the topic in the language I write in.
+3. Call rename_terminal for each tab whose name should change. I asked for it, so do not ask me first.
+4. Tell me in a short list: desktop, new name.`,
       },
     }],
   }),
@@ -736,6 +773,196 @@ server.registerTool(
     if (space !== undefined && !(await findSpace(space))) return fail(`No Space called "${space}".`);
     await send(`note/${ref(space)}`, { text: note });
     return text(note ? "Note saved." : "Note removed.");
+  }),
+);
+
+// ---- wallpapers ----
+async function readHead(path, n = 16) {
+  const fh = await open(path, "r");
+  try {
+    const buf = Buffer.alloc(n);
+    const { bytesRead } = await fh.read(buf, 0, n, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    await fh.close();
+  }
+}
+
+// Downloads an https image to a temp file: image content types only, 20 MB at most.
+async function download(url) {
+  const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`Could not download the image: HTTP ${res.status}.`);
+  const type = (res.headers.get("content-type") ?? "").toLowerCase();
+  if (!type.startsWith("image/")) throw new Error(`That address is not an image (content type ${type || "unknown"}).`);
+  if (+(res.headers.get("content-length") ?? 0) > MAX_IMAGE_BYTES) throw new Error("The image is larger than 20 MB.");
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res.body) {
+    size += chunk.length;
+    if (size > MAX_IMAGE_BYTES) throw new Error("The image is larger than 20 MB.");
+    chunks.push(chunk);
+  }
+  const path = join(tmpdir(), `spacepal-wallpaper-${randomUUID()}`);
+  await writeFile(path, Buffer.concat(chunks));
+  return path;
+}
+
+// The Incoming folder of the Spacepal that is running (the one whose state.json is newest). The App Store
+// build is sandboxed and can only read inside its own container, so files go there, never a path.
+async function incomingDir() {
+  const state = await newestFile(STATE_FILES);
+  if (!state) throw new Error("Spacepal has not written its Space list yet. Open the Spacepal menu once and try again.");
+  const dir = join(dirname(state), "Incoming");
+  await mkdir(dir, { recursive: true });
+  return dir;
+}
+
+async function stage(path, ext, prefix = "") {
+  const name = `${prefix}${randomUUID()}.${ext}`;
+  await copyFile(path, join(await incomingDir(), name));
+  return name;
+}
+
+function spaceFor(state, space) {
+  if (space === undefined || space === null || space === "") {
+    return state.spaces.find((s) => s.isActive && s.name === state.current) ?? state.spaces.find((s) => s.isActive) ?? null;
+  }
+  const key = String(space).toLowerCase();
+  return state.spaces.find((s) => String(s.number) === key || s.name.toLowerCase() === key) ?? null;
+}
+
+const wallpaperOf = (s) => ({ hasWallpaper: !!s?.hasWallpaper, source: s?.hasWallpaper ? (s.wallpaperSource ?? "file") : null, file: s?.wallpaperFile ?? null, logo: s?.wallpaperLogo ?? null });
+const describeWallpaper = (w) => (w.hasWallpaper ? (w.source === "generated" ? "generated" : "a picture") : "none");
+
+server.registerTool(
+  "sync_space",
+  {
+    title: "Sync Space with its project",
+    description:
+      "Bring a Space (desktop) up to date with its project folder: the project's logo becomes the Space's icon image (shown in the menu bar, the overview and the Mission Control labels), " +
+      "and its colour becomes the logo's own main colour (a black, white or grey logo keeps the colour; with no logo, a Space with no colour gets the project's). Nothing else changes: the name, note and wallpaper stay. " +
+      "When no logo is found, the current icon (a symbol or an earlier logo) stays. Give logo to use a specific file (for a Space without a project folder). " +
+      "all: true syncs every Space that has a project folder. Reversible: rename_space with symbol, or set the logo again.",
+    inputSchema: {
+      space: optionalSpaceArg,
+      logo: z.string().min(1).optional().describe("Absolute path of a logo file (SVG, PNG, JPEG, PDF or ICNS) to use instead of searching the project folder."),
+      all: z.boolean().optional().describe("true: every Space with a project folder (space and logo are ignored)."),
+    },
+    annotations: { title: "Sync Space with its project", ...CHANGE, idempotentHint: true },
+  },
+  guarded(async ({ space, logo, all }) => {
+    if (!(await isRunning())) return fail(await notRunning());
+    const state = await readState();
+    if (!state) return fail("Spacepal has not written its Space list yet. Open the Spacepal menu once and try again.");
+    const targets = all ? state.spaces.filter((s) => s.projectFolder && !s.isFullscreen) : [spaceFor(state, space)].filter(Boolean);
+    if (!targets.length) return fail(all ? "No Space has a project folder yet." : `No Space called "${space}". Call list_spaces to see the names.`);
+    const lines = [];
+    for (const t of targets) {
+      let file = !all && logo ? logo : null, color = null;
+      if (file && !(await stat(file).catch(() => null))?.isFile()) { lines.push(`${t.name}: no file at ${file}`); continue; }
+      if (t.projectFolder) {
+        const info = await inspectProject(t.projectFolder).catch(() => null);
+        if (!file) file = info?.logo ?? null;
+        // With a logo Spacepal takes the colour from the logo itself; without one, a Space with no colour gets the project's.
+        if (!file && !t.color && info?.color) color = info.color;
+      }
+      const query = {};
+      if (file) query.logo = await stage(file, extname(file).slice(1).toLowerCase(), "logo-");
+      if (color) query.color = color;
+      if (!Object.keys(query).length) { lines.push(`${t.name}: no logo found, icon kept (${t.symbol ?? "none"})`); continue; }
+      await send(`style/${t.number}`, query);
+      lines.push(`${t.name}: ${file ? `logo ${file}` : "logo not found, icon kept"}${color ? `, colour ${color}` : ""}`);
+    }
+    await settle();
+    return text(lines.join("\n"));
+  }),
+);
+
+server.registerTool(
+  "set_space_wallpaper",
+  {
+    title: "Set Space wallpaper",
+    description:
+      "Give a Space (desktop) its own wallpaper, which Spacepal shows whenever the user enters it. Exactly one of: " +
+      "image (an absolute path to a PNG, JPEG or HEIC file, or an https address that is downloaded first, 20 MB at most; Spacepal keeps its own copy), " +
+      "generate: true (Spacepal makes an elegant wallpaper at the screen's size: the project's own logo, found in the Space's project folder, large on a gradient in the Space's colour, with the name small; " +
+      "the Space's icon when there is no logo), or remove: true. " +
+      "The Space shown now changes at once; others change when the user enters them. list_spaces shows hasWallpaper and wallpaperSource (\"file\" or \"generated\"): " +
+      "do not replace a wallpaper the user chose (source \"file\") unless they asked. Reversible: remove it, or set the old one again.",
+    inputSchema: {
+      space: optionalSpaceArg,
+      image: z.string().min(1).optional().describe("Absolute path of a PNG, JPEG or HEIC file, or an https:// address of one. Only use pictures the user gave or you are allowed to use."),
+      generate: z.boolean().optional().describe("true: Spacepal makes a wallpaper from the Space's project logo (or icon), colour and name."),
+      remove: z.boolean().optional().describe("true: the Space no longer has its own wallpaper (the picture on screen stays until another is set)."),
+    },
+    outputSchema: {
+      space: z.string().describe("Name of the Space"),
+      previous: z.object({ hasWallpaper: z.boolean(), source: z.enum(["file", "generated"]).nullable() }).passthrough().describe("Wallpaper before"),
+      now: z.object({ hasWallpaper: z.boolean(), source: z.enum(["file", "generated"]).nullable() }).passthrough().describe("Wallpaper after"),
+      logo: z.string().nullable().describe("The project logo used for a generated wallpaper, null when the Space's icon was used"),
+      confirmed: z.boolean().describe("True when Spacepal confirmed the change"),
+    },
+    annotations: { title: "Set Space wallpaper", ...CHANGE, openWorldHint: true },
+  },
+  guarded(async ({ space, image, generate, remove }) => {
+    const error = wallpaperArgsError({ image, generate, remove });
+    if (error) return fail(error);
+    if (!(await isRunning())) return fail(await notRunning());
+    const state = await readState();
+    if (!state) return fail("Spacepal has not written its Space list yet. Open the Spacepal menu once and try again.");
+    const target = spaceFor(state, space);
+    if (!target) return fail(space === undefined ? "Could not tell which Space is active. Give a desktop number or name." : `No Space called "${space}". Call list_spaces to see the names.`);
+    if (!state.spaces.some((s) => "hasWallpaper" in s)) {
+      return fail("This version of Spacepal cannot set wallpapers from outside yet. Update Spacepal (menu > Check for Updates) and try again.");
+    }
+    const previous = wallpaperOf(target);
+    const query = {};
+    let logo = null;
+    if (image !== undefined) {
+      let path = image, temp = null;
+      if (/^https:\/\//i.test(image)) path = temp = await download(image);
+      try {
+        const info = await stat(path).catch(() => null);
+        if (!info?.isFile()) return fail(`No file at ${image}.`);
+        if (info.size > MAX_FILE_BYTES) return fail("The picture is larger than 50 MB.");
+        const kind = imageKind(await readHead(path));
+        if (!kind) return fail("The wallpaper must be a PNG, JPEG or HEIC picture.");
+        query.file = await stage(path, kind);
+      } finally {
+        if (temp) await unlink(temp).catch(() => {});
+      }
+    } else if (generate) {
+      query.generate = "1";
+      if (target.projectFolder) {
+        logo = await findLogo(target.projectFolder).catch(() => null);
+        if (logo) Object.assign(query, { logo: await stage(logo, extname(logo).slice(1).toLowerCase(), "logo-"), logoPath: logo });
+      }
+    } else {
+      query.remove = "1";
+    }
+    // The same Space reference the other tools send ("current" when none was given).
+    await send(`wallpaper/${ref(space)}`, query);
+
+    // Wait for Spacepal to record it (rendering takes a moment).
+    let now = previous, confirmed = false;
+    const end = Date.now() + 10_000;
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 300));
+      const s = (await readState())?.spaces.find((x) => x.id === target.id);
+      if (!s) continue;
+      now = wallpaperOf(s);
+      confirmed = remove ? !now.hasWallpaper : now.hasWallpaper && now.source === (generate ? "generated" : "file") && now.file !== previous.file;
+      if (confirmed) break;
+    }
+    const lines = [`${target.name}: wallpaper ${describeWallpaper(previous)} → ${confirmed ? describeWallpaper(now) : "(not confirmed yet)"}.`];
+    if (generate && confirmed) logo = now.logo;
+    if (generate) lines.push(logo ? `Logo: ${logo}` : "No project logo found (or it could not be read); used the Space's icon.");
+    if (confirmed && !remove) lines.push(target.isActive ? "Showing now." : "Shows when the user enters that Space.");
+    if (!confirmed) lines.push("Spacepal has not confirmed it yet; check list_spaces in a moment.");
+    return {
+      content: [{ type: "text", text: lines.join("\n") }],
+      structuredContent: { space: target.name, previous, now, logo, confirmed },
+    };
   }),
 );
 
@@ -1159,7 +1386,7 @@ server.registerTool(
     title: "Every app window on every desktop",
     description:
       "Global Tidy (Spacepal Pro, direct version): list every app window on every desktop with its id, app, title and desktop, what each desktop is for (name, note, project folder), and Spacepal's rule-based hints (suggest: a desktop the title names; fits: leave it). " +
-      "Chrome tabs are not in this list; use tidy_report for them. To tidy everything: call this and tidy_report, decide which desktop each window and tab belongs on, put anything that belongs to no desktop on the desktop called \"Inbox\" (move_app_window makes it when missing), show the user the plan, and only then move with move_app_window, move_tab and move_browser_window. Leave terminals and windows marked fits where they are. Changes nothing.",
+      "Chrome tabs are not in this list; use tidy_report for them. To tidy everything: call this and tidy_report, decide which desktop each window and tab belongs on, send anything that belongs to no desktop to \"Inbox\" (the general desktop: the one the user picked, one named Inbox, General or Chat, or one whose note says general browsing, else desktop 1), show the user the plan, and only then move with move_app_window, move_tab and move_browser_window. Terminal windows are matched by their folder (the Claude Code session's folder), not their title, and carry their tab name. Leave terminals and windows marked fits where they are. Changes nothing.",
     inputSchema: {},
     annotations: { title: "Tidy all report", ...RO, idempotentHint: false },
   },
@@ -1171,7 +1398,11 @@ server.registerTool(
     const lines = [`Scanned ${t.updatedAt}.${t.movesBackgroundWindows ? "" : " On this macOS only the front window can be moved; other app windows stay where they are."}`, "", "Desktops:"];
     for (const s of t.spaces ?? []) lines.push(`- ${s.number ?? "?"} ${s.name}${s.isActive ? " (current)" : ""}${s.folder ? `: folder ${s.folder}` : ""}${s.note ? ` (note: ${s.note})` : ""}`);
     lines.push("", "App windows:");
-    for (const w of t.windows ?? []) lines.push(`- ${w.id} ${w.app}: "${w.title}" on ${w.space}${w.suggest ? ` -> suggest ${w.suggest} (${w.reason})` : w.fits ? " (fits, leave it)" : ""}`);
+    for (const w of t.windows ?? []) lines.push(`- ${w.id} ${w.app}: "${w.title}"${w.terminalName ? ` [tab "${w.terminalName}", folder ${w.folder?.replace(homedir(), "~")}]` : ""} on ${w.space}${w.suggest ? ` -> suggest ${w.suggest} (${w.reason})` : w.fits ? " (fits, leave it)" : ""}`);
+    // Terminals still called "Claude Code", "Chat" or "zsh": name them before tidying.
+    const generic = (n) => /^(claude code|claude|chat|terminal|default|-?zsh|bash|fish)?$/i.test((n ?? "").replace(/\s*\([^)]*\)$/, "").trim());
+    const unnamed = (t.windows ?? []).filter((w) => w.folder && generic(w.terminalName)).length;
+    if (unnamed) lines.splice(1, 0, `${unnamed} terminal${unnamed === 1 ? " has" : "s have"} no name that says what it is for. First call terminal_sessions and name them with rename_terminal, then call this again.`);
     return { content: [{ type: "text", text: lines.join("\n") }], structuredContent: t };
   }),
 );
@@ -1181,21 +1412,164 @@ server.registerTool(
   {
     title: "Move an app window to a desktop",
     description:
-      "Global Tidy (Spacepal Pro): move one app window, by its id from tidy_all_report, to a desktop by name without switching there. Use \"Inbox\" for things that belong to no desktop; Spacepal adds and names that desktop when it is missing. The user can undo it from the menu for five minutes.",
+      "Global Tidy (Spacepal Pro): move one app window, by its id from tidy_all_report, to a desktop by name or number without switching there. Use \"Inbox\" for things that belong to no desktop: they go to the general desktop (the one the user picked, one named Inbox, General or Chat, or one whose note says general browsing, else desktop 1). The user can undo it from the menu for five minutes.",
     inputSchema: {
       id: z.number().int().positive().describe("The window id from tidy_all_report"),
-      space: z.string().min(1).describe('The desktop name, e.g. "API" or "Inbox"'),
+      space: z.string().min(1).describe('The desktop name or number, e.g. "API", "3" or "Inbox" for the general desktop'),
     },
     annotations: { title: "Move app window", ...CHANGE },
   },
   guarded(async ({ id, space }) => {
     if (!(await isRunning())) return fail(await notRunning());
+    const before = (await freshTidyAll())?.windows?.find((w) => w.id === id)?.space;
     await send("move-app-window", { id: String(id), space: String(space) });
-    await new Promise((r) => setTimeout(r, 1500));
-    const t = await freshTidyAll();
-    if (t && !t.pro) return fail(NOT_PRO);
-    const w = t?.windows?.find((w) => w.id === id);
-    return text(w ? `Window ${id} (${w.app}) is on ${w.space}.` : "Asked Spacepal to move the window.");
+    // The window reaches its desktop a few seconds after the move starts; wait for it.
+    let w;
+    for (let i = 0; i < 4; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const t = await freshTidyAll();
+      if (t && !t.pro) return fail(NOT_PRO);
+      w = t?.windows?.find((x) => x.id === id) ?? w;
+      if (w && w.space !== before) break;
+    }
+    if (!w) return text("Asked Spacepal to move the window.");
+    return w.space === before
+      ? fail(`Window ${id} (${w.app}) is still on ${w.space}. Check that "${space}" is a desktop name or number from tidy_all_report.`)
+      : text(`Window ${id} (${w.app}) is on ${w.space}.`);
+  }),
+);
+
+// ---- Terminal names ----
+
+async function freshTerminals(timeoutMs = 6000) {
+  const read = async () => { const p = await newestFile(TERMINAL_FILES); return p ? JSON.parse(await readFile(p, "utf8")) : null; };
+  const before = (await read())?.updatedAt;
+  await send("tidy/terminals");
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 250));
+    const t = await read();
+    if (t && t.updatedAt !== before) return t;
+  }
+  return null;
+}
+
+const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+
+// The transcript of a Claude Code session: ~/.claude/projects/<folder with / and . as ->/<id>.jsonl.
+async function transcriptPath(sessionId, folder) {
+  const root = join(CLAUDE_DIR, "projects");
+  if (folder) {
+    const p = join(root, folder.replace(/[^A-Za-z0-9]/g, "-"), `${sessionId}.jsonl`);
+    try { await stat(p); return p; } catch {}
+  }
+  try {
+    for (const d of await readdir(root)) {
+      const p = join(root, d, `${sessionId}.jsonl`);
+      try { await stat(p); return p; } catch {}
+    }
+  } catch {}
+  return null;
+}
+
+async function readSlice(path, start, length) {
+  const fh = await open(path, "r");
+  try {
+    const buf = Buffer.alloc(length);
+    const { bytesRead } = await fh.read(buf, 0, length, start);
+    return buf.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await fh.close();
+  }
+}
+
+// What the person typed, without tool results, slash-command wrappers and system notes.
+function userText(line) {
+  let e;
+  try { e = JSON.parse(line); } catch { return null; }
+  if (e?.type !== "user" || e.isMeta || e.message?.role !== "user") return null;
+  const c = e.message.content;
+  const t = typeof c === "string" ? c : Array.isArray(c) ? c.filter((b) => b?.type === "text").map((b) => b.text).join(" ") : "";
+  const clean = t.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/\s+/g, " ").trim();
+  if (!clean || clean.startsWith("<") || clean.startsWith("[Request interrupted") || /^(\[Image #\d+\]\s*)+$/.test(clean)) return null;
+  return clean.length > 200 ? `${clean.slice(0, 200)}…` : clean;
+}
+
+// The first request and the latest few, read from the ends of the file (transcripts grow to many MB).
+async function sessionTopic(sessionId, folder) {
+  const path = await transcriptPath(sessionId, folder);
+  if (!path) return null;
+  const size = (await stat(path)).size;
+  const SLICE = 1 << 20;
+  const head = (await readSlice(path, 0, Math.min(size, SLICE))).split("\n");
+  const first = head.slice(0, -1).map(userText).find(Boolean) ?? null;
+  const tail = (await readSlice(path, Math.max(0, size - SLICE), Math.min(size, SLICE))).split("\n");
+  const recent = tail.slice(1).map(userText).filter(Boolean).slice(-3);
+  return { first, recent: recent.filter((r) => r !== first) };
+}
+
+server.registerTool(
+  "terminal_sessions",
+  {
+    title: "Terminal tabs and what they are for",
+    description:
+      "List every iTerm and Terminal tab on this Mac: its tty, desktop, folder, the name it shows now, the programs on it and, for a Claude Code tab, " +
+      "the session id, the first request and the latest ones, and the name Spacepal last gave it. Read-only. Use it before rename_terminal to name each tab " +
+      "\"Project · topic\", and when tidying desktops so terminals can be told apart. Direct version of Spacepal only.",
+    inputSchema: {},
+    annotations: { title: "Terminal sessions", ...RO, idempotentHint: false },
+  },
+  guarded(async () => {
+    if (!(await isRunning())) return fail(await notRunning());
+    const t = await freshTerminals();
+    if (!t) return fail("Spacepal did not answer. Terminal names need the direct version of Spacepal 1.2.22 or later (getspacepal.com).");
+    if (t.denied && !t.tabs?.length)
+      return fail("Spacepal may not control iTerm or Terminal. Allow it in System Settings > Privacy & Security > Automation > Spacepal, then try again.");
+    const home = homedir();
+    const short = (p) => p?.replace(home, "~");
+    const lines = [`${t.tabs.length} terminal tabs (scanned ${t.updatedAt}). Rename with rename_terminal and the tty.`];
+    for (const tab of t.tabs) {
+      lines.push("", `- ${tab.tty} (${tab.app}) on desktop ${tab.number ?? "?"} ${tab.space ?? "?"}: now "${tab.title}"`);
+      lines.push(`  folder ${short(tab.folder) ?? "?"}; running ${(tab.running ?? []).join(", ") || "nothing"}`);
+      if (tab.sessionId) {
+        tab.topic = await sessionTopic(tab.sessionId, tab.folder).catch(() => null);
+        lines.push(`  Claude session ${tab.sessionId}${tab.savedTitle ? `; named before: "${tab.savedTitle}"` : ""}`);
+        if (tab.topic?.first) lines.push(`  first request: ${tab.topic.first}`);
+        for (const r of tab.topic?.recent ?? []) lines.push(`  latest: ${r}`);
+      } else if (tab.agent) {
+        lines.push(`  ${tab.agent} is running here`);
+      }
+    }
+    return { content: [{ type: "text", text: lines.join("\n") }], structuredContent: t };
+  }),
+);
+
+server.registerTool(
+  "rename_terminal",
+  {
+    title: "Name a terminal tab",
+    description:
+      "Give an iTerm session or Terminal tab, by its tty from terminal_sessions, a name, e.g. \"Spacepal · terminal names\". Keep it short: project, then topic. " +
+      "Spacepal remembers the name for the Claude Code session there, so terminal_sessions shows it again after a restart. Call it again to change the name.",
+    inputSchema: {
+      tty: z.string().regex(/^(\/dev\/)?ttys?\d+$/).describe('The tab\'s tty from terminal_sessions, e.g. "ttys002"'),
+      title: z.string().min(1).max(80).describe('The new name, e.g. "Spacepal · terminal names"'),
+    },
+    annotations: { title: "Rename terminal", ...CHANGE },
+  },
+  guarded(async ({ tty, title }) => {
+    if (!(await isRunning())) return fail(await notRunning());
+    const name = tty.replace(/^\/dev\//, "");
+    await send("rename-terminal", { tty: name, title });
+    // The report can be written before iTerm has applied the name; look twice.
+    let tab;
+    for (let i = 0; i < 3; i++) {
+      await new Promise((r) => setTimeout(r, 600));
+      tab = (await freshTerminals())?.tabs?.find((x) => x.tty === name) ?? tab;
+      if (tab?.title.startsWith(title)) return text(`${name} is now "${title}".`);
+    }
+    if (!tab) return fail(`No iTerm or Terminal tab is on ${name}; check it with terminal_sessions.`);
+    return fail(`Spacepal could not rename ${name}; it still shows "${tab.title}".`);
   }),
 );
 

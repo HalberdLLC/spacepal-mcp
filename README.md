@@ -41,10 +41,13 @@ More: [Spacepal for Claude Code](https://getspacepal.com/use-cases/claude-code/)
 | `open_url` | Open a link in a new browser window on a chosen Space, or on the project's own Space by default, so it does not land in a browser window on another Space |
 | `time_spent` | Hours and minutes spent on each Space today or over the last N days, per day if asked: "how long did I work on the API this week?" |
 | `agent_sessions` | The Claude Code sessions by Space: which one is waiting for the user (and why), which finished, and since when |
+| `terminal_sessions` | Every iTerm and Terminal tab: its desktop, folder, name and, for Claude Code, what the session is about (first and latest requests) (direct version of Spacepal) |
+| `rename_terminal` | Name a terminal tab, e.g. "Spacepal · login bug"; Spacepal remembers the name for that Claude session (direct version of Spacepal) |
 | `inspect_project` | Read a project folder and suggest its desktop: name, note, icon, brand colour (from the logo or web manifest), dev server, git branch and open tasks |
 | `new_project_space` | Make a desktop for a project folder and start Claude Code there; name, icon, colour and note are worked out from the folder unless you give them (direct version of Spacepal) |
 | `rename_space` | Name a Space and give it an icon and a colour; an empty name restores "Desktop N" |
 | `set_space_note` | Attach a short note to a Space |
+| `set_space_wallpaper` | Give a Space its own wallpaper: a picture (file path or https address), one Spacepal generates from the project logo, colour and name, or none |
 | `open_overview` | Open Spacepal's overview grid |
 | `list_profiles` | Names of your saved profiles |
 | `apply_profile` | Apply a saved profile (names, colours, notes and automations) |
@@ -63,9 +66,11 @@ More: [Spacepal for Claude Code](https://getspacepal.com/use-cases/claude-code/)
 | `move_tab` | Move one Chrome tab to a Space, or bring it to the one you are on; it keeps its history |
 | `move_browser_window` | Move a whole Chrome window to a Space without switching there |
 
-## Prompt
+## Prompts
 
 `new_project` sets up a desktop for a project in one step: in Claude Code, type `/mcp__spacepal__new_project` (optionally with a folder). Claude inspects the folder, picks the name, icon, colour and note, makes the desktop and starts Claude Code there, then tells you what it chose.
+
+`name_terminals` names every terminal tab after its project and what its Claude Code session is working on, so ten tabs that all say "Claude Code" become "Spacepal · login bug", "Glow · dev server" and so on: type `/mcp__spacepal__name_terminals`.
 
 Every tool is marked with MCP hints, so clients can tell the read-only tools apart and ask
 before `remove_desktop` or `apply_template`, which change your setup.

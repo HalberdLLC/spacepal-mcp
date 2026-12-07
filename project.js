@@ -2,7 +2,7 @@
 // description for the note, an SF Symbol, a brand colour (from the logo or the web manifest), the logo file,
 // the dev server, the git remote and branch, and open tasks from TODO/ROADMAP files. Read-only, local only.
 import { execFile } from "node:child_process";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { open, readFile, readdir, stat } from "node:fs/promises";
 import { basename, extname, join, relative } from "node:path";
 import { promisify } from "node:util";
 
@@ -23,16 +23,16 @@ const json = async (path) => {
   try { return t ? JSON.parse(t) : null; } catch { return null; }
 };
 
-// Files up to `depth` folders down, skipping build output and dependencies.
-async function walk(dir, depth, out = [], root = dir) {
-  if (out.length > 4000) return out;
+// Files up to `depth` folders down, skipping build output and dependencies. An app icon set is always opened.
+async function walk(dir, depth, out = [], root = dir, max = 4000) {
+  if (out.length >= max) return out;
   let entries;
   try { entries = await readdir(dir, { withFileTypes: true }); } catch { return out; }
   for (const e of entries) {
     if (e.name.startsWith(".") && e.name !== ".github") continue;
     const p = join(dir, e.name);
-    if (e.isDirectory()) { if (depth > 0 && !SKIP.has(e.name)) await walk(p, depth - 1, out, root); }
-    else out.push(relative(root, p));
+    if (e.isDirectory()) { if ((depth > 0 && !SKIP.has(e.name)) || e.name.endsWith(".appiconset")) await walk(p, depth - 1, out, root, max); }
+    else if (out.length < max) out.push(relative(root, p));
   }
   return out;
 }
@@ -64,19 +64,70 @@ function topColour(text) {
 }
 
 // ---- logo ----
-function logoRank(f) {
-  const n = basename(f).toLowerCase(), ext = extname(n);
-  if (![".svg", ".png", ".icns", ".jpg", ".webp", ".ico"].includes(ext)) return -1;
-  if (/test|fixture|example|screenshot|node_modules/i.test(f)) return -1;
-  let r = 0;
-  if (/^logo|[-_.]logo\b|brand/.test(n)) r += 6;
-  else if (/^app-?icon|^icon[-_.]?(512|1024|256)?\.|apple-touch-icon|^icon\./.test(n)) r += 4;
-  else if (/^favicon/.test(n)) r += 2;
-  else if (/appicon\.appiconset/i.test(f)) r += 3;
-  else return -1;
-  if (ext === ".svg") r += 2;
-  r -= f.split("/").length * 0.3;
+// Same ranking as the app's LogoFinder (Sources/Spacepal/Core/WallpaperArt.swift): logo/mark files first, then
+// app icons and large web icons; vector beats picture; known asset folders beat deep random ones.
+const LOGO_EXT = new Set([".svg", ".png", ".jpg", ".jpeg", ".icns", ".pdf"]);
+const LOGO_FOLDERS = ["public", "assets", "static", "site/public", "docs/brand", "branding", "brand", "resources", "images", "img"];
+export function logoRank(path) {
+  const lower = path.toLowerCase(), n = basename(lower), ext = extname(n);
+  if (!LOGO_EXT.has(ext)) return null;
+  if (/test|fixture|example|screenshot|node_modules|\/og[-_.]|^og[-_.]|banner|social|mockup/.test(lower)) return null;
+  let r;
+  if (/^(logo|mark|logomark|wordmark)([-_.@]|$)|[-_]logo([-_.@]|$)|^brand[-_.]/.test(n)) r = 6;
+  else if (lower.includes("appicon.appiconset/")) r = 4;
+  else if (/^(app-?icon|icon)([-_]?(256|512|1024))?[-_.@]|^apple-touch-icon/.test(n)) r = 4;
+  else if (ext === ".icns") r = 3;
+  else if (n === "favicon.svg") r = 2;
+  else return null;
+  if (ext === ".svg" || ext === ".pdf") r += 2;
+  if (n.includes("maskable")) r -= 1;
+  const folder = lower.includes("/") ? lower.slice(0, lower.lastIndexOf("/")) : "";
+  if (!folder || LOGO_FOLDERS.some((f) => folder === f || folder.endsWith("/" + f))) r += 1;
+  r -= (path.split("/").length - 1) * 0.3;
   return r;
+}
+
+// Pixel height of a PNG or JPEG from its header; null for vector files; Infinity for .icns (up to 1024 px).
+export async function pixelHeight(path) {
+  const ext = extname(path).toLowerCase();
+  if (ext === ".svg" || ext === ".pdf") return null;
+  if (ext === ".icns") return Infinity;
+  let fh;
+  try {
+    fh = await open(path, "r");
+    const buf = Buffer.alloc(65536);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const b = buf.subarray(0, bytesRead);
+    if (b.length >= 24 && b.readUInt32BE(0) === 0x89504e47) return b.readUInt32BE(20);
+    if (b[0] === 0xff && b[1] === 0xd8) {
+      for (let i = 2; i + 9 < b.length; ) {
+        if (b[i] !== 0xff) { i++; continue; }
+        const m = b[i + 1], len = b.readUInt16BE(i + 2);
+        if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return b.readUInt16BE(i + 5);
+        i += 2 + len;
+      }
+    }
+    return 0;
+  } catch {
+    return 0;
+  } finally {
+    await fh?.close();
+  }
+}
+
+// The project's logo: 4 folders deep at most, 2000 files at most; pictures under 128 px are skipped,
+// pictures of 256 px and more get a point, ties go to the larger picture. Absolute path or null.
+export async function findLogo(folder) {
+  const files = await walk(folder, 4, [], folder, 2000);
+  const ranked = files.map((f) => [f, logoRank(f)]).filter(([, r]) => r !== null).sort((a, b) => b[1] - a[1]).slice(0, 40);
+  const scored = [];
+  for (const [f, r] of ranked) {
+    const px = await pixelHeight(join(folder, f));
+    if (px !== null && px < 128) continue;
+    scored.push({ path: join(folder, f), score: r + ((px ?? 1024) >= 256 ? 1 : 0), px: px ?? Infinity });
+  }
+  scored.sort((a, b) => (b.score - a.score) || (b.px - a.px));
+  return scored[0]?.path ?? null;
 }
 
 // ---- symbol ----
@@ -146,7 +197,7 @@ export async function inspectProject(folder) {
   symbol ??= "folder";
 
   // Logo.
-  const logo = files.map((f) => [f, logoRank(f)]).filter(([, r]) => r >= 0).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const logo = await findLogo(folder);
 
   // Colour: the web manifest's theme colour, a theme-color meta tag, then the logo's main colour, then CSS brand variables.
   let color = null, colorFrom = null;
@@ -160,8 +211,8 @@ export async function inspectProject(folder) {
     if (h && brandish(hex6(h))) { color = hex6(h); colorFrom = f; break; }
   }
   if (!color && logo?.endsWith(".svg")) {
-    const h = topColour((await read(join(folder, logo))) ?? "");
-    if (h) { color = h; colorFrom = logo; }
+    const h = topColour((await read(logo)) ?? "");
+    if (h) { color = h; colorFrom = relative(folder, logo); }
   }
   if (!color) for (const f of files.filter((f) => /tailwind\.config\.(js|ts|cjs|mjs)$|(^|\/)(globals?|main|app|styles?|theme|page)\.css$/.test(f)).slice(0, 8)) {
     const t = (await read(join(folder, f))) ?? "";
@@ -196,7 +247,7 @@ export async function inspectProject(folder) {
     symbol,
     color,
     color_from: colorFrom,
-    logo: logo ? join(folder, logo) : null,
+    logo,
     dev: devServer(pkg),
     git,
     readme: readmeFile ? join(folder, readmeFile) : null,
