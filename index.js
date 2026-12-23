@@ -13,10 +13,11 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
 import { findLogo, inspectProject } from "./project.js";
+import { isUnnamed, mainFolder, projectRoot, syncPlan } from "./sync.js";
 import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, imageKind, wallpaperArgsError } from "./wallpaper.js";
 
 const run = promisify(execFile);
-const VERSION = "0.13.1";
+const VERSION = "0.14.0";
 
 // Direct build writes to Application Support; the App Store build is sandboxed.
 const SUPPORT_DIRS = [
@@ -40,7 +41,7 @@ const NOT_RUNNING = "Spacepal is not running. Open Spacepal (getspacepal.com) an
 const DOWNLOAD_URL = "https://getspacepal.com/download/?utm_source=mcp&utm_medium=tool&utm_campaign=not_installed";
 const NOT_INSTALLED =
   "Spacepal is not installed on this Mac. This MCP server needs the Spacepal app, which names, previews and switches macOS Spaces. " +
-  `Download it from ${DOWNLOAD_URL} (14-day free trial, no account; names and switching stay free after the trial), open it once, then try again.`;
+  `Download it from ${DOWNLOAD_URL} (free, no account; everything is on for the first 3 days, names and switching stay free after that), open it once, then try again.`;
 
 // Not running and never installed reads differently: the user needs a download link, not "open it".
 async function notRunning() {
@@ -160,7 +161,7 @@ Terminal tabs that all read "Claude Code" or "zsh": call terminal_sessions. It l
 
 To tidy every desktop at once (Spacepal Pro): first name the terminals as above, so the plan and the user can tell them apart. Then call tidy_all_report for app windows and tidy_report for Chrome tabs, decide where each belongs, send things that belong to no desktop to the general desktop (move_app_window with "Inbox" finds it: the one the user picked, one named Inbox, General or Chat, or one whose note says general browsing, else desktop 1; tidy_all_report gives its name as generalDesktop), show the user the plan grouped by destination and ask before moving anything. Then move with move_app_window, move_tab and move_browser_window. Names need not match exactly: a terminal or window clearly part of a desktop's project or client belongs there. Terminals go by their folder; for those the report leaves undecided, judge from the tab name and folder. Leave windows marked fits where they are.
 
-Every action goes through Spacepal, so it must be running (macOS 14 or later). Nothing is sent over the network. If a tool says Spacepal is not running, tell the user to open it. If it says Spacepal is not installed, give the user the download link from the message. The overview, sessions and tidying every desktop need Spacepal Pro (on for the first 14 days); names, notes, switching and window tools are free.`;
+Every action goes through Spacepal, so it must be running (macOS 14 or later). Nothing is sent over the network. If a tool says Spacepal is not running, tell the user to open it. If it says Spacepal is not installed, give the user the download link from the message. The overview, sessions and tidying every desktop need Spacepal Pro (on for the first 3 days, then a free 14-day trial the user can start); names, notes, switching and window tools are free.`;
 
 const server = new McpServer({ name: "spacepal", version: VERSION }, { instructions: INSTRUCTIONS });
 
@@ -834,47 +835,75 @@ function spaceFor(state, space) {
 const wallpaperOf = (s) => ({ hasWallpaper: !!s?.hasWallpaper, source: s?.hasWallpaper ? (s.wallpaperSource ?? "file") : null, file: s?.wallpaperFile ?? null, logo: s?.wallpaperLogo ?? null });
 const describeWallpaper = (w) => (w.hasWallpaper ? (w.source === "generated" ? "generated" : "a picture") : "none");
 
+// Space id -> project folder: the one Spacepal keeps for the desktop, else the project of the terminals open on it now
+// (a desktop whose sessions were never saved has none yet). The App Store version cannot read terminals.
+async function projectFolders(spaces) {
+  const map = new Map(spaces.filter((s) => s.projectFolder).map((s) => [s.id, s.projectFolder]));
+  const missing = spaces.filter((s) => !map.has(s.id));
+  const tabs = missing.length ? ((await freshTerminals(4000).catch(() => null))?.tabs ?? []) : [];
+  for (const s of missing) {
+    const roots = await Promise.all(tabs.filter((t) => t.folder && t.number === s.number).map((t) => projectRoot(t.folder)));
+    const folder = mainFolder(roots);
+    if (folder) map.set(s.id, folder);
+  }
+  return map;
+}
+
 server.registerTool(
   "sync_space",
   {
-    title: "Sync Space with its project",
+    title: "Give Spaces their project's name, logo and colour",
     description:
-      "Bring a Space (desktop) up to date with its project folder: the project's logo becomes the Space's icon image (shown in the menu bar, the overview and the Mission Control labels), " +
-      "and its colour becomes the logo's own main colour (a black, white or grey logo keeps the colour; with no logo, a Space with no colour gets the project's). Nothing else changes: the name, note and wallpaper stay. " +
-      "When no logo is found, the current icon (a symbol or an earlier logo) stays. Give logo to use a specific file (for a Space without a project folder). " +
-      "all: true syncs every Space that has a project folder. Reversible: rename_space with symbol, or set the logo again.",
+      "Set a Space (desktop) up from its project folder in one call: the project's logo becomes the Space's icon image (shown in the menu bar, the overview and the Mission Control labels) " +
+      "and its colour becomes the logo's own main colour (a black, white or grey logo keeps the colour). A Space that has no name of its own yet (\"Desktop 4\") also gets the project's name, " +
+      "and its one-line description as the note. Names, notes and wallpapers the user set stay. When no logo is found, the current icon stays, or an unnamed Space gets a symbol and colour that fit the project. " +
+      "The folder is the one Spacepal keeps for the Space, or that of the terminals open on it now. Give logo to use a specific file. " +
+      "all: true does every Space with a project folder; with only_unnamed: true just the ones nobody has named yet, so a Mac full of \"Desktop 1, Desktop 2\" is set up at once. " +
+      "Reversible: rename_space with the old name and symbol, or set the logo again.",
     inputSchema: {
       space: optionalSpaceArg,
       logo: z.string().min(1).optional().describe("Absolute path of a logo file (SVG, PNG, JPEG, PDF or ICNS) to use instead of searching the project folder."),
       all: z.boolean().optional().describe("true: every Space with a project folder (space and logo are ignored)."),
+      only_unnamed: z.boolean().optional().describe('With all: only Spaces that have no name of their own yet ("Desktop 4").'),
     },
-    annotations: { title: "Sync Space with its project", ...CHANGE, idempotentHint: true },
+    annotations: { title: "Give Spaces their project's name, logo and colour", ...CHANGE, idempotentHint: true },
   },
-  guarded(async ({ space, logo, all }) => {
+  guarded(async ({ space, logo, all, only_unnamed }) => {
     if (!(await isRunning())) return fail(await notRunning());
     const state = await readState();
     if (!state) return fail("Spacepal has not written its Space list yet. Open the Spacepal menu once and try again.");
-    const targets = all ? state.spaces.filter((s) => s.projectFolder && !s.isFullscreen) : [spaceFor(state, space)].filter(Boolean);
-    if (!targets.length) return fail(all ? "No Space has a project folder yet." : `No Space called "${space}". Call list_spaces to see the names.`);
-    const lines = [];
-    for (const t of targets) {
-      let file = !all && logo ? logo : null, color = null;
-      if (file && !(await stat(file).catch(() => null))?.isFile()) { lines.push(`${t.name}: no file at ${file}`); continue; }
-      if (t.projectFolder) {
-        const info = await inspectProject(t.projectFolder).catch(() => null);
-        if (!file) file = info?.logo ?? null;
-        // With a logo Spacepal takes the colour from the logo itself; without one, a Space with no colour gets the project's.
-        if (!file && !t.color && info?.color) color = info.color;
-      }
-      const query = {};
-      if (file) query.logo = await stage(file, extname(file).slice(1).toLowerCase(), "logo-");
-      if (color) query.color = color;
-      if (!Object.keys(query).length) { lines.push(`${t.name}: no logo found, icon kept (${t.symbol ?? "none"})`); continue; }
-      await send(`style/${t.number}`, query);
-      lines.push(`${t.name}: ${file ? `logo ${file}` : "logo not found, icon kept"}${color ? `, colour ${color}` : ""}`);
+    const chosen = all ? state.spaces.filter((s) => !s.isFullscreen && (!only_unnamed || isUnnamed(s))) : [spaceFor(state, space)].filter(Boolean);
+    if (!chosen.length) return all ? text("Every Space has a name already.") : fail(`No Space called "${space}". Call list_spaces to see the names.`);
+    const folders = await projectFolders(chosen);
+    const targets = all ? chosen.filter((s) => folders.has(s.id)) : chosen;
+    const nameless = all ? chosen.filter((s) => !folders.has(s.id) && isUnnamed(s)) : [];
+    const infos = await Promise.all(targets.map((s) => (folders.has(s.id) ? inspectProject(folders.get(s.id)).catch(() => null) : null)));
+    const taken = state.spaces.map((s) => s.name), done = [];
+    for (const [i, s] of targets.entries()) {
+      if (!all && logo && !(await stat(logo).catch(() => null))?.isFile()) return fail(`No file at ${logo}.`);
+      const plan = syncPlan(s, infos[i], { logo: all ? null : logo, taken }), style = {};
+      if (plan.logo) style.logo = await stage(plan.logo, extname(plan.logo).slice(1).toLowerCase(), "logo-");
+      if (plan.symbol) style.symbol = plan.symbol;
+      if (plan.color) style.color = plan.color;
+      if (plan.name) { await send(`rename/${s.number}`, { name: plan.name }); taken.push(plan.name); }
+      if (Object.keys(style).length) await send(`style/${s.number}`, style);
+      if (plan.note) await send(`note/${s.number}`, { text: plan.note });
+      done.push({ s, plan, folder: folders.get(s.id) });
     }
     await settle();
-    return text(lines.join("\n"));
+    const now = new Map(((await readState())?.spaces ?? []).map((s) => [s.id, s]));
+    const lines = done.map(({ s, plan, folder }) => {
+      const after = now.get(s.id) ?? s;
+      const bits = [
+        plan.logo ? `logo ${plan.logo}` : folder ? `no logo found, icon ${plan.symbol ?? "kept"}` : "no project folder and no logo given, icon kept",
+        after.color && after.color !== s.color ? `colour ${s.color ? `${s.color} -> ` : ""}${after.color}` : null,
+        plan.note ? "note set" : null,
+        plan.nameTaken ? `not named: another Space is called ${plan.nameTaken}` : null,
+      ].filter(Boolean);
+      return `Desktop ${s.number}: ${plan.name ? `${s.name} -> ${plan.name}` : s.name}; ${bits.join(", ")}`;
+    });
+    if (nameless.length) lines.push(`No project folder found for ${nameless.map((s) => s.name).join(", ")}: name ${nameless.length === 1 ? "it" : "them"} with rename_space from the apps and tabs there.`);
+    return text(lines.join("\n") || "No Space has a project folder yet.");
   }),
 );
 
@@ -886,7 +915,7 @@ server.registerTool(
       "Give a Space (desktop) its own wallpaper, which Spacepal shows whenever the user enters it. Exactly one of: " +
       "image (an absolute path to a PNG, JPEG or HEIC file, or an https address that is downloaded first, 20 MB at most; Spacepal keeps its own copy), " +
       "generate: true (Spacepal makes an elegant wallpaper at the screen's size: the project's own logo, found in the Space's project folder, large on a gradient in the Space's colour, with the name small; " +
-      "the Space's icon when there is no logo), or remove: true. " +
+      "the Space's icon when there is no logo; give logo with a file path when the Space has no project folder yet), or remove: true. " +
       "The Space shown now changes at once; others change when the user enters them. list_spaces shows hasWallpaper and wallpaperSource (\"file\" or \"generated\"): " +
       "do not replace a wallpaper the user chose (source \"file\") unless they asked. Reversible: remove it, or set the old one again.",
     inputSchema: {
@@ -894,6 +923,7 @@ server.registerTool(
       image: z.string().min(1).optional().describe("Absolute path of a PNG, JPEG or HEIC file, or an https:// address of one. Only use pictures the user gave or you are allowed to use."),
       generate: z.boolean().optional().describe("true: Spacepal makes a wallpaper from the Space's project logo (or icon), colour and name."),
       remove: z.boolean().optional().describe("true: the Space no longer has its own wallpaper (the picture on screen stays until another is set)."),
+      logo: z.string().min(1).optional().describe("With generate: absolute path of the logo file (SVG, PNG, JPEG, PDF or ICNS) to use instead of searching the project folder, e.g. the logo inspect_project found."),
     },
     outputSchema: {
       space: z.string().describe("Name of the Space"),
@@ -904,9 +934,15 @@ server.registerTool(
     },
     annotations: { title: "Set Space wallpaper", ...CHANGE, openWorldHint: true },
   },
-  guarded(async ({ space, image, generate, remove }) => {
+  guarded(async ({ space, image, generate, remove, logo: logoArg }) => {
     const error = wallpaperArgsError({ image, generate, remove });
     if (error) return fail(error);
+    if (logoArg && !generate) return fail("logo goes with generate: true.");
+    if (logoArg) {
+      const info = await stat(logoArg).catch(() => null);
+      if (!info?.isFile()) return fail(`No logo file at ${logoArg}.`);
+      if (!["svg", "png", "jpg", "jpeg", "pdf", "icns"].includes(extname(logoArg).slice(1).toLowerCase())) return fail("The logo must be an SVG, PNG, JPEG, PDF or ICNS file.");
+    }
     if (!(await isRunning())) return fail(await notRunning());
     const state = await readState();
     if (!state) return fail("Spacepal has not written its Space list yet. Open the Spacepal menu once and try again.");
@@ -933,8 +969,9 @@ server.registerTool(
       }
     } else if (generate) {
       query.generate = "1";
-      if (target.projectFolder) {
-        logo = await findLogo(target.projectFolder).catch(() => null);
+      if (logoArg) logo = logoArg;
+      else if (target.projectFolder) logo = await findLogo(target.projectFolder).catch(() => null);
+      {
         if (logo) Object.assign(query, { logo: await stage(logo, extname(logo).slice(1).toLowerCase(), "logo-"), logoPath: logo });
       }
     } else {
@@ -1378,7 +1415,7 @@ async function freshTidyAll(timeoutMs = 6000) {
   return null;
 }
 
-const NOT_PRO = "Tidying every desktop is part of Spacepal Pro. Spacepal opened its Pro offer; Pro is on free for the first 14 days.";
+const NOT_PRO = "Tidying every desktop is part of Spacepal Pro. Spacepal opened its Pro offer, where a free 14-day trial can be started.";
 
 server.registerTool(
   "tidy_all_report",

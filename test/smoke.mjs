@@ -35,7 +35,7 @@ assert.match((await client.getPrompt({ name: "new_project", arguments: { folder:
 
 // set_space_wallpaper: argument checks run before Spacepal is needed.
 const wp = tools.find((t) => t.name === "set_space_wallpaper");
-assert.deepEqual(Object.keys(wp.inputSchema.properties).sort(), ["generate", "image", "remove", "space"]);
+assert.deepEqual(Object.keys(wp.inputSchema.properties).sort(), ["generate", "image", "logo", "remove", "space"]);
 for (const args of [{ space: 1 }, { space: 1, generate: true, remove: true }, { space: 1, image: "relative/photo.jpg" }, { space: 1, image: "http://example.com/a.png" }]) {
   const res = await client.callTool({ name: "set_space_wallpaper", arguments: args });
   assert.ok(res.isError, `set_space_wallpaper should refuse ${JSON.stringify(args)}`);
@@ -73,3 +73,45 @@ const repo = fileURLToPath(new URL("../..", import.meta.url));
 if (existsSync(join(repo, "site/public/logo.svg"))) assert.match((await findLogo(repo)) ?? "", /site\/public\/logo\.svg$/);
 
 console.log(`ok: ${tools.length} tools`);
+
+// sync_space: what it would change on a desktop, without Spacepal.
+const { isUnnamed, mainFolder, projectRoot, syncPlan } = await import("../sync.js");
+const { inspectProject } = await import("../project.js");
+const { mkdir, mkdtemp, rm, writeFile } = await import("node:fs/promises");
+const { tmpdir } = await import("node:os");
+const info = { name: "Northwind Coffee", description: "Shop for a coffee roaster", symbol: "cart", color: "#C2410C", logo: "/p/logo.svg" };
+const fresh = { name: "Desktop 3", hasCustomName: false, symbol: "", number: 3 };
+assert.deepEqual(syncPlan(fresh, info), { logo: "/p/logo.svg", name: "Northwind Coffee", note: "Shop for a coffee roaster" });
+assert.deepEqual(syncPlan(fresh, { ...info, logo: null }), { color: "#C2410C", symbol: "cart", name: "Northwind Coffee", note: "Shop for a coffee roaster" });
+assert.deepEqual(syncPlan({ ...fresh, name: "Client B", hasCustomName: true }, info), { logo: "/p/logo.svg" }, "a name somebody chose stays, and so does the empty note");
+assert.deepEqual(syncPlan({ ...fresh, name: "Client B", hasCustomName: true, color: "#111111" }, { ...info, logo: null }), {}, "nothing found: nothing changes");
+assert.deepEqual(syncPlan({ ...fresh, note: "mine" }, info), { logo: "/p/logo.svg", name: "Northwind Coffee" });
+assert.deepEqual(syncPlan(fresh, info, { taken: ["northwind coffee"] }), { logo: "/p/logo.svg", nameTaken: "Northwind Coffee", note: "Shop for a coffee roaster" });
+assert.deepEqual(syncPlan(fresh, null, { logo: "/given.png" }), { logo: "/given.png" });
+assert.ok(isUnnamed({ name: "Desktop 12" }) && !isUnnamed({ name: "Desktop publishing" }), "older Spacepal versions do not say whether a name was chosen");
+assert.equal(mainFolder(["/a", "/b", "/b", null]), "/b");
+assert.equal(mainFolder(["/a", "/b"]), "/a");
+assert.equal(mainFolder([]), null);
+
+const home = await mkdtemp(join(tmpdir(), "spacepal-mcp-"));
+try {
+  await mkdir(join(home, "code/shop/.git"), { recursive: true });
+  await mkdir(join(home, "code/shop/src/ui"), { recursive: true });
+  await mkdir(join(home, "code/plain"), { recursive: true });
+  await mkdir(join(home, "code/notes"), { recursive: true });
+  await mkdir(join(home, "Downloads"), { recursive: true });
+  await mkdir(join(home, ".git"));                                      // dotfiles kept in the home folder are no project
+  await writeFile(join(home, "code/plain/package.json"), "{}");
+  await writeFile(join(home, "Downloads/index.html"), "");
+  await writeFile(join(home, "code/shop/README.md"), "# Getting Started with Create React App\n");
+  await writeFile(join(home, "code/plain/README.md"), "# Plain Shop\n");
+  assert.equal(await projectRoot(join(home, "code/shop/src/ui"), home), join(home, "code/shop"));
+  assert.equal(await projectRoot(join(home, "code/plain"), home), join(home, "code/plain"));
+  for (const no of ["code/notes", "Downloads", "code", ""]) assert.equal(await projectRoot(join(home, no), home), null, `${no || "home"} is no project`);
+  assert.equal(await projectRoot("/", home), null);
+  assert.equal((await inspectProject(join(home, "code/shop"))).name, "shop", "a starter kit's title is not the project's name");
+  assert.equal((await inspectProject(join(home, "code/plain"))).name, "Plain Shop");
+} finally {
+  await rm(home, { recursive: true, force: true });
+}
+console.log("ok");

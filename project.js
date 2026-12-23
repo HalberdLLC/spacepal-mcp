@@ -179,7 +179,9 @@ export async function inspectProject(folder) {
     const para = readme.replace(/^#.*$/gm, "").replace(/<[^>]+>/g, "").replace(/!\[[^\]]*\]\([^)]*\)/g, "").split(/\n\s*\n/).map((p) => p.trim()).find((p) => p.length > 30 && !/^[|>`\-*[]/.test(p));
     if (para) description = para.replace(/\s+/g, " ").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").slice(0, 200);
   }
-  const displayName = readmeTitle && readmeTitle.length <= 40 ? readmeTitle : name;
+  // A starter kit's own title ("Getting Started with Create React App") says nothing about this project.
+  const starter = /create react app|\bvite\b|starter|template|boilerplate|getting started|^welcome\b|^read ?me$|^(my|your) (app|project)$/i;
+  const displayName = readmeTitle && readmeTitle.length <= 40 && !starter.test(readmeTitle) ? readmeTitle : name;
 
   // Stack, for the symbol.
   const stack = [];

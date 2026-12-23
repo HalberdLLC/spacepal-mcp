@@ -27,7 +27,7 @@ More: [Spacepal for Claude Code](https://getspacepal.com/use-cases/claude-code/)
 ## Requirements
 
 - macOS 14 or later, with Spacepal running (direct or Mac App Store build).
-  [Download Spacepal](https://getspacepal.com/download/?utm_source=mcp-readme&utm_medium=readme): 14-day free trial, no account; names, notes and switching stay free after it.
+  [Download Spacepal](https://getspacepal.com/download/?utm_source=mcp-readme&utm_medium=readme): free, no account, everything on for the first 3 days; names, notes and switching stay free after that.
 - Node.js 18 or later
 
 ## Tools
@@ -46,6 +46,7 @@ More: [Spacepal for Claude Code](https://getspacepal.com/use-cases/claude-code/)
 | `inspect_project` | Read a project folder and suggest its desktop: name, note, icon, brand colour (from the logo or web manifest), dev server, git branch and open tasks |
 | `new_project_space` | Make a desktop for a project folder and start Claude Code there; name, icon, colour and note are worked out from the folder unless you give them (direct version of Spacepal) |
 | `rename_space` | Name a Space and give it an icon and a colour; an empty name restores "Desktop N" |
+| `sync_space` | Give a Space its project's logo and colour, and its name when it has none yet; `all: true` does every Space in one go |
 | `set_space_note` | Attach a short note to a Space |
 | `set_space_wallpaper` | Give a Space its own wallpaper: a picture (file path or https address), one Spacepal generates from the project logo, colour and name, or none |
 | `open_overview` | Open Spacepal's overview grid |
@@ -80,9 +81,9 @@ Claude's own window. It moves the window directly on macOS 14.0–14.4 and 26.4+
 dragging it on other versions. `restore_window_layout` can only move windows between
 Spaces on 14.0–14.4 and 26.4+.
 
-The MCP server is free. The tools follow the app's own limits: after Spacepal's 14-day
-trial, names and notes stay free, while the overview, sessions and other Pro features need a
-license.
+The MCP server is free. The tools follow the app's own limits: names, notes, switching and window
+tools are free. The overview, sessions and other Pro features are on for the first 3 days, then need a license
+(with a free 14-day trial you can start any time).
 
 ## Install
 
@@ -93,7 +94,7 @@ claude mcp add spacepal -- npx -y spacepal-mcp
 ```
 
 Or install the Spacepal plugin, which adds this server, the `/spacepal:spacepal` skill (sets up the
-desktop you are on: name, icon, colour, note, tabs and windows moved where they belong) and the hooks
+desktop you are on: its project's name, logo and colour, a note, tabs and windows moved where they belong) and the hooks
 that mark the desktop whose session is waiting for you, in one step:
 
 ```sh

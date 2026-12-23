@@ -34,7 +34,7 @@ jobs:
         run: |
           if [ -z "$MCP_REGISTRY_KEY" ]; then echo "MCP_REGISTRY_KEY not set: publish to the registry from the Mac (mcp-publisher publish)"; exit 0; fi
           curl -fsSL https://github.com/modelcontextprotocol/registry/releases/download/v1.8.9/mcp-publisher_linux_amd64.tar.gz | tar xz mcp-publisher
-          # The registry checks that the npm version exists; give npm a moment.
-          for i in 1 2 3 4 5 6; do npm view "spacepal-mcp@${GITHUB_REF_NAME#v}" version >/dev/null 2>&1 && break; sleep 10; done
+          # The registry checks that the npm version exists; npm can take a few minutes to show it.
+          for i in $(seq 1 30); do npm view "spacepal-mcp@${GITHUB_REF_NAME#v}" version >/dev/null 2>&1 && break; sleep 10; done
           ./mcp-publisher login http --domain getspacepal.com --private-key "$MCP_REGISTRY_KEY"
           ./mcp-publisher publish
