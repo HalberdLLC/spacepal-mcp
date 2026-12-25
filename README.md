@@ -17,7 +17,7 @@ It runs locally over stdio. It reads the Space list Spacepal writes to
 If you run Claude Code on several Spaces, Spacepal 1.2.12 and later marks the Space whose session is
 waiting for you (a permission request or a question) or has finished, and `agent_sessions` lets an agent
 see the same thing, for example to check whether the backend session is done. Turn it on in Spacepal:
-Settings > General > Claude Code > Add to Claude Code. `list_spaces` also shows each project's git branch,
+Settings > AI Agents > AI coding agents > Add to Claude Code. `list_spaces` also shows each project's git branch,
 changed files and local dev servers.
 
 ![The Spacepal overview: two Spaces marked Waiting and one Done, with git branches and localhost servers (demo mode)](https://getspacepal.com/media/claude-waiting.gif)
@@ -27,7 +27,7 @@ More: [Spacepal for Claude Code](https://getspacepal.com/use-cases/claude-code/)
 ## Requirements
 
 - macOS 14 or later, with Spacepal running (direct or Mac App Store build).
-  [Download Spacepal](https://getspacepal.com/download/?utm_source=mcp-readme&utm_medium=readme): free, no account, everything on for the first 3 days; names, notes and switching stay free after that.
+  [Download Spacepal](https://getspacepal.com/download/?utm_source=mcp-readme&utm_medium=readme): free, no account. Names, notes, switching and window tools stay free; for Pro, everything is on for the first 3 days, then a free 14-day Pro trial starts when you ask for it, no card needed (in the Mac App Store version the 14-day trial is offered from the first day).
 - Node.js 18 or later
 
 ## Tools
@@ -66,6 +66,8 @@ More: [Spacepal for Claude Code](https://getspacepal.com/use-cases/claude-code/)
 | `tidy_up` | Move the tabs and windows Spacepal finds on the wrong Space to their own Space |
 | `move_tab` | Move one Chrome tab to a Space, or bring it to the one you are on; it keeps its history |
 | `move_browser_window` | Move a whole Chrome window to a Space without switching there |
+| `tidy_all_report` | Every app window on every desktop with its app, title and desktop, what each desktop is for, and Spacepal's hints on where each belongs (Spacepal Pro, direct version) |
+| `move_app_window` | Move one app window from `tidy_all_report` to a desktop without switching there; `Inbox` sends it to the general desktop (Spacepal Pro) |
 
 ## Prompts
 
@@ -82,8 +84,8 @@ dragging it on other versions. `restore_window_layout` can only move windows bet
 Spaces on 14.0–14.4 and 26.4+.
 
 The MCP server is free. The tools follow the app's own limits: names, notes, switching and window
-tools are free. The overview, sessions and other Pro features are on for the first 3 days, then need a license
-(with a free 14-day trial you can start any time).
+tools are free. The overview, sessions, tidying every desktop and other Pro features need Spacepal Pro:
+everything is on for the first 3 days, then a free 14-day Pro trial starts when you ask for it, no card needed (in the Mac App Store version the 14-day trial is offered from the first day).
 
 ## Install
 
@@ -143,7 +145,7 @@ claude mcp add spacepal -- node "$PWD/index.js"
 - **"Spacepal is not running"**: open Spacepal from Applications.
 - **Names are out of date**: Spacepal rewrites `state.json` when Spaces change. Open its
   menu once to refresh it.
-- **Switching does nothing**: check Spacepal > Settings > Setup. It needs Accessibility
+- **Switching does nothing**: check Spacepal > Settings > General. It needs Accessibility
   permission.
 
 MIT © Halberd LLC

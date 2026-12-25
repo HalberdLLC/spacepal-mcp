@@ -17,7 +17,7 @@ import { isUnnamed, mainFolder, projectRoot, syncPlan } from "./sync.js";
 import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, imageKind, wallpaperArgsError } from "./wallpaper.js";
 
 const run = promisify(execFile);
-const VERSION = "0.14.0";
+const VERSION = "0.14.1";
 
 // Direct build writes to Application Support; the App Store build is sandboxed.
 const SUPPORT_DIRS = [
@@ -504,7 +504,7 @@ server.registerTool(
       "List the AI coding agent sessions (Claude Code, Codex, Gemini CLI) Spacepal knows on this Mac, one per Space: the agent, the project folder, whether the session is waiting for the user " +
       "(and why, e.g. a permission request) or has finished its turn, and since when. Read-only. Use it to tell the user which other sessions need them, " +
       "or to check whether another agent has finished before you continue. Waiting and finished states need Spacepal's Claude Code hooks " +
-      "(Spacepal Settings > General > AI coding agents > Add to Claude Code / Codex / Gemini CLI); without them only the folders are listed.",
+      "(Spacepal Settings > AI Agents, or General before 1.2.35, > Add to Claude Code / Codex / Gemini CLI); without them only the folders are listed.",
     inputSchema: {},
     annotations: { title: "Coding agent sessions", ...RO },
   },
@@ -666,7 +666,7 @@ server.registerTool(
   },
   guarded(async ({ days = 7, space, by_day = false }) => {
     const path = await newestFile(STATS_FILES);
-    if (!path) return fail("No time recorded yet. Time tracking is in Spacepal Settings > Time; it is on by default.");
+    if (!path) return fail("No time recorded yet. Time tracking is in Spacepal Settings > Spaces > Time (a tab of its own before 1.2.35); it is on by default.");
     const stats = JSON.parse(await readFile(path, "utf8"));
     const state = await readState();
     let meta = {};
@@ -949,7 +949,7 @@ server.registerTool(
     const target = spaceFor(state, space);
     if (!target) return fail(space === undefined ? "Could not tell which Space is active. Give a desktop number or name." : `No Space called "${space}". Call list_spaces to see the names.`);
     if (!state.spaces.some((s) => "hasWallpaper" in s)) {
-      return fail("This version of Spacepal cannot set wallpapers from outside yet. Update Spacepal (menu > Check for Updates) and try again.");
+      return fail("This version of Spacepal cannot set wallpapers from outside yet. Update Spacepal (its menu > Help > Check for Updates; at the top level before 1.2.35) and try again.");
     }
     const previous = wallpaperOf(target);
     const query = {};
@@ -1058,7 +1058,7 @@ server.registerTool(
     const names = await readProfiles();
     const match = names.find((n) => n.toLowerCase() === name.toLowerCase());
     if (!match) {
-      return fail(names.length ? `No profile called "${name}". Profiles: ${names.join(", ")}.` : "No saved profiles yet. Save one in Spacepal Settings, Profiles.");
+      return fail(names.length ? `No profile called "${name}". Profiles: ${names.join(", ")}.` : "No saved profiles yet. Save one in Spacepal Settings, Spaces, Profiles (a tab of its own before 1.2.35).");
     }
     await send(`profile/${encodeURIComponent(match)}`);
     return text(`Applied profile "${match}".`);

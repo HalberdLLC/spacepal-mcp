@@ -1,7 +1,7 @@
 {
   "name": "spacepal-mcp",
-  "version": "0.14.0",
-  "description": "MCP server for Spacepal: list, switch, rename macOS Spaces and move windows between them from Claude, Cursor or any MCP client.",
+  "version": "0.14.1",
+  "description": "MCP server for Spacepal: name and switch macOS Spaces (desktops), set one up for a project, move windows and Chrome tabs to the right one, and see which Claude Code session is waiting, from Claude, Cursor or any MCP client.",
   "mcpName": "com.getspacepal/spacepal",
   "type": "module",
   "bin": {
