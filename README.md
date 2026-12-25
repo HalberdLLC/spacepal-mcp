@@ -64,7 +64,7 @@ More: [Spacepal for Claude Code](https://getspacepal.com/use-cases/claude-code/)
 | `remove_desktop` | Remove a desktop; its windows move to another one |
 | `tidy_report` | Every Chrome window with its tabs and Space, what each Space is for, and the tabs Spacepal finds on the wrong Space (direct version of Spacepal 1.2.15+) |
 | `tidy_up` | Move the tabs and windows Spacepal finds on the wrong Space to their own Space |
-| `move_tab` | Move one Chrome tab to a Space, or bring it to the one you are on; it keeps its history |
+| `move_tab` | Move one Chrome tab to a Space, or bring it to the one you are on; its page loads again there |
 | `move_browser_window` | Move a whole Chrome window to a Space without switching there |
 | `tidy_all_report` | Every app window on every desktop with its app, title and desktop, what each desktop is for, and Spacepal's hints on where each belongs (Spacepal Pro, direct version) |
 | `move_app_window` | Move one app window from `tidy_all_report` to a desktop without switching there; `Inbox` sends it to the general desktop (Spacepal Pro) |

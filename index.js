@@ -17,7 +17,7 @@ import { isUnnamed, mainFolder, projectRoot, syncPlan } from "./sync.js";
 import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, imageKind, wallpaperArgsError } from "./wallpaper.js";
 
 const run = promisify(execFile);
-const VERSION = "0.14.1";
+const VERSION = "0.14.2";
 
 // Direct build writes to Application Support; the App Store build is sandboxed.
 const SUPPORT_DIRS = [
@@ -396,7 +396,7 @@ server.registerTool(
       "names it, gives it an icon, a colour and a note, remembers the folder's terminal as that Space's, switches to it and opens a terminal there running a command (claude by default). " +
       "Anything you leave out is filled in from the folder (see inspect_project): the README title, an SF Symbol for the stack, the brand colour from the logo or web manifest, " +
       "and the package or README description as the note. Optionally opens a link (for example the dev server) in a new browser window on it. " +
-      "Changes the user's desktops, so ask first unless the user asked for it. Direct version of Spacepal only; fails if the folder does not exist.",
+      "Changes the user's desktops, so ask first unless the user asked for it. Fails if the folder does not exist.",
     inputSchema: {
       folder: z.string().min(1).describe('Absolute path of the project folder, or one starting with "~/". Leave it out to use your working folder.').optional(),
       name: z.string().min(1).optional().describe("Name for the Space. Default: the README title, or the folder's name."),
@@ -1329,7 +1329,7 @@ server.registerTool(
   {
     title: "Apply Tidy Up's suggestions",
     description:
-      "Move every window and tab that Spacepal's tidy_report suggests to the Space it belongs on. Tabs go into a Chrome window on that Space (a new one if it has none) and keep their history. " +
+      "Move every window and tab that Spacepal's tidy_report suggests to the Space it belongs on. Tabs open again in a Chrome window on that Space (a new one if it has none), so text typed into a page and not sent is lost. " +
       "Only Spacepal's own rule-based suggestions; to move other tabs use move_tab.",
     inputSchema: {},
     annotations: { title: "Tidy up", ...CHANGE },
@@ -1352,7 +1352,7 @@ server.registerTool(
   {
     title: "Move a browser tab to a Space",
     description:
-      "Move one Chrome tab, found by its address from tidy_report, into a Chrome window on another Space (a new window there if it has none). The tab keeps its history. " +
+      "Move one Chrome tab, found by its address from tidy_report, into a Chrome window on another Space (a new window there if it has none). Its page loads again there, so text typed into it and not sent is lost: do not move a tab the user is writing in. " +
       "Leave space out to bring the tab to the Space the user is on now. The address may be the start of the tab's address.",
     inputSchema: {
       url: z.string().url().describe("The tab's address as tidy_report lists it"),
