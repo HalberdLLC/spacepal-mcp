@@ -145,7 +145,8 @@ claude mcp add spacepal -- node "$PWD/index.js"
 - **"Spacepal is not running"**: open Spacepal from Applications.
 - **Names are out of date**: Spacepal rewrites `state.json` when Spaces change. Open its
   menu once to refresh it.
-- **Switching does nothing**: check Spacepal > Settings > General. It needs Accessibility
-  permission.
+- **Switching does nothing**: check Spacepal > Settings > General. It needs one
+  permission in System Settings, Privacy & Security: Accessibility on macOS 14 to 26, Device Control
+  and Data Access on 27.0 to 27.2, System & App Protection Override on 27.3 and later.
 
 MIT © Halberd LLC

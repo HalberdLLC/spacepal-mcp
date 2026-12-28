@@ -75,7 +75,7 @@ if (existsSync(join(repo, "site/public/logo.svg"))) assert.match((await findLogo
 console.log(`ok: ${tools.length} tools`);
 
 // sync_space: what it would change on a desktop, without Spacepal.
-const { isUnnamed, mainFolder, projectRoot, syncPlan } = await import("../sync.js");
+const { isUnnamed, mainFolder, ownProjectHint, projectRoot, syncPlan } = await import("../sync.js");
 const { inspectProject } = await import("../project.js");
 const { mkdir, mkdtemp, rm, writeFile } = await import("node:fs/promises");
 const { tmpdir } = await import("node:os");
@@ -88,6 +88,12 @@ assert.deepEqual(syncPlan({ ...fresh, name: "Client B", hasCustomName: true, col
 assert.deepEqual(syncPlan({ ...fresh, note: "mine" }, info), { logo: "/p/logo.svg", name: "Northwind Coffee" });
 assert.deepEqual(syncPlan(fresh, info, { taken: ["northwind coffee"] }), { logo: "/p/logo.svg", nameTaken: "Northwind Coffee", note: "Shop for a coffee roaster" });
 assert.deepEqual(syncPlan(fresh, null, { logo: "/given.png" }), { logo: "/given.png" });
+// A desktop whose folder Spacepal does not know: the answer says what the agent's own folder holds.
+assert.match(ownProjectHint("/p", info), /^The folder you work in, \/p, is the project "Northwind Coffee" with the logo \/p\/logo\.svg\. .*sync_space with space and logo "\/p\/logo\.svg".*set_space_note with "Shop for a coffee roaster"\.$/);
+assert.match(ownProjectHint("/p", { ...info, logo: null, description: null }), /project "Northwind Coffee"\. If .* its: and when it has no name or note yet, rename_space with "Northwind Coffee" and symbol "cart", set_space_note\.$/);
+assert.equal(ownProjectHint("/p", info, ["/q", "/p"]), null, "a desktop has it already");
+assert.equal(ownProjectHint(null, info), null);
+assert.equal(ownProjectHint("/p", null), null);
 assert.ok(isUnnamed({ name: "Desktop 12" }) && !isUnnamed({ name: "Desktop publishing" }), "older Spacepal versions do not say whether a name was chosen");
 assert.equal(mainFolder(["/a", "/b", "/b", null]), "/b");
 assert.equal(mainFolder(["/a", "/b"]), "/a");

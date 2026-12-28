@@ -25,6 +25,16 @@ export function mainFolder(roots) {
 /** True for a desktop nobody named: it still reads "Desktop 4" (or a name Spacepal took from its main app). */
 export const isUnnamed = (s) => (typeof s.hasCustomName === "boolean" ? !s.hasCustomName : /^Desktop \d+$/.test(s.name));
 
+/** A line for the answer when Spacepal does not know a desktop's project folder (the App Store version cannot see where the terminals are):
+ *  what is in the folder the agent works in. Said, not set: the agent knows which desktop it was asked about, the one in front may be another by now. */
+export function ownProjectHint(root, info, known = []) {
+  if (!root || !info || known.includes(root)) return null;
+  const name = info.name.slice(0, 60).trim();
+  return `The folder you work in, ${root}, is the project "${name}"${info.logo ? ` with the logo ${info.logo}` : ""}. If the desktop you were asked about is its: ` +
+    `${info.logo ? `sync_space with space and logo "${info.logo}"; ` : ""}and when it has no name or note yet, rename_space with "${name}"` +
+    `${info.logo ? "" : ` and symbol "${info.symbol}"`}, set_space_note${info.description ? ` with "${info.description}"` : ""}.`;
+}
+
 /** The changes for one desktop. The logo and its colour always follow the project. A desktop nobody named also gets the
  *  project's name, its one-line description as the note and, without a logo, a symbol. What a person set stays. */
 export function syncPlan(space, info, { logo = null, taken = [] } = {}) {

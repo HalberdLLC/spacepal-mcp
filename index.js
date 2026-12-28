@@ -13,11 +13,11 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join } from "node:path";
 import { promisify } from "node:util";
 import { findLogo, inspectProject } from "./project.js";
-import { isUnnamed, mainFolder, projectRoot, syncPlan } from "./sync.js";
+import { isUnnamed, mainFolder, ownProjectHint, projectRoot, syncPlan } from "./sync.js";
 import { MAX_FILE_BYTES, MAX_IMAGE_BYTES, imageKind, wallpaperArgsError } from "./wallpaper.js";
 
 const run = promisify(execFile);
-const VERSION = "0.14.2";
+const VERSION = "0.14.3";
 
 // Direct build writes to Application Support; the App Store build is sandboxed.
 const SUPPORT_DIRS = [
@@ -840,7 +840,9 @@ const describeWallpaper = (w) => (w.hasWallpaper ? (w.source === "generated" ? "
 async function projectFolders(spaces) {
   const map = new Map(spaces.filter((s) => s.projectFolder).map((s) => [s.id, s.projectFolder]));
   const missing = spaces.filter((s) => !map.has(s.id));
-  const tabs = missing.length ? ((await freshTerminals(4000).catch(() => null))?.tabs ?? []) : [];
+  // The App Store version keeps its files in its container. It cannot read terminals and never writes their list: do not wait for it.
+  const sandboxed = ((await newestFile(STATE_FILES)) ?? "").includes("/Library/Containers/");
+  const tabs = missing.length && !sandboxed ? ((await freshTerminals(4000).catch(() => null))?.tabs ?? []) : [];
   for (const s of missing) {
     const roots = await Promise.all(tabs.filter((t) => t.folder && t.number === s.number).map((t) => projectRoot(t.folder)));
     const folder = mainFolder(roots);
@@ -903,6 +905,11 @@ server.registerTool(
       return `Desktop ${s.number}: ${plan.name ? `${s.name} -> ${plan.name}` : s.name}; ${bits.join(", ")}`;
     });
     if (nameless.length) lines.push(`No project folder found for ${nameless.map((s) => s.name).join(", ")}: name ${nameless.length === 1 ? "it" : "them"} with rename_space from the apps and tabs there.`);
+    if (nameless.length || done.some((d) => !d.folder && !d.plan.logo)) {
+      const root = await projectRoot(process.cwd());
+      const hint = ownProjectHint(root, root && (await inspectProject(root).catch(() => null)), [...folders.values()]);
+      if (hint) lines.push(hint);
+    }
     return text(lines.join("\n") || "No Space has a project folder yet.");
   }),
 );
@@ -1186,7 +1193,7 @@ server.registerTool(
       "Resize and move the user's frontmost window on its current display: a half, a quarter, maximized or centred; " +
       'or, with "next-display", move it to the next display. It stays on the same Space. ' +
       "The frontmost window is the one the user last focused (from Claude Desktop that is Claude's own window). " +
-      "Needs the Accessibility permission Spacepal already asks for. Not undoable as one step; place it again to change it. " +
+      "Needs the permission Spacepal already asks for (Accessibility; macOS 27.0 to 27.2 calls it Device Control and Data Access, 27.3 and later System & App Protection Override). Not undoable as one step; place it again to change it. " +
       "Use move_window_to_space to send a window to another Space instead. Needs Spacepal 1.2.8 or later.",
     inputSchema: {
       position: z
